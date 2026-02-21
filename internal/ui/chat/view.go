@@ -10,6 +10,7 @@ import (
 	"github.com/ayn2op/discordo/internal/config"
 	"github.com/ayn2op/discordo/internal/keyring"
 	"github.com/ayn2op/discordo/internal/ui"
+	"github.com/ayn2op/discordo/pkg/picker"
 	"github.com/ayn2op/tview"
 	"github.com/diamondburned/arikawa/v3/discord"
 	"github.com/diamondburned/ningen/v3"
@@ -25,6 +26,7 @@ const (
 	attachmentsListLayerName = "attachmentsList"
 	confirmModalLayerName    = "confirmModal"
 	channelsPickerLayerName  = "channelsPicker"
+	helpLayerName            = "help"
 )
 
 type View struct {
@@ -232,6 +234,9 @@ func (v *View) onInputCapture(event *tcell.EventKey) *tcell.EventKey {
 	case v.cfg.Keybinds.Picker.Toggle:
 		v.togglePicker()
 		return nil
+	case v.cfg.Keybinds.Help:
+		v.showHelp()
+		return nil
 	}
 
 	return event
@@ -260,6 +265,54 @@ func (v *View) showConfirmModal(prompt string, buttons []string, onDone func(lab
 			layers.WithOverlay(),
 		).
 		SendToFront(confirmModalLayerName)
+}
+
+func (v *View) showHelp() {
+	previousFocus := v.app.GetFocus()
+
+	hp := picker.New()
+	hp.Box = ui.ConfigureBox(tview.NewBox(), &v.cfg.Theme)
+	hp.
+		SetBlurFunc(nil).
+		SetFocusFunc(nil).
+		SetBorderSet(v.cfg.Theme.Border.ActiveSet.BorderSet).
+		SetBorderStyle(v.cfg.Theme.Border.ActiveStyle.Style).
+		SetTitleStyle(v.cfg.Theme.Title.ActiveStyle.Style).
+		SetFooterStyle(v.cfg.Theme.Footer.ActiveStyle.Style)
+	hp.SetTitle("Keybindings")
+	hp.SetScrollBarVisibility(v.cfg.Theme.ScrollBar.Visibility.ScrollBarVisibility)
+	hp.SetScrollBar(tview.NewScrollBar().
+		SetTrackStyle(v.cfg.Theme.ScrollBar.TrackStyle.Style).
+		SetThumbStyle(v.cfg.Theme.ScrollBar.ThumbStyle.Style).
+		SetGlyphSet(v.cfg.Theme.ScrollBar.GlyphSet.GlyphSet))
+
+	entries := v.cfg.Keybinds.CollectKeybinds()
+	for _, e := range entries {
+		text := fmt.Sprintf("[%s] %s = %s", e.Section, e.Name, e.Key)
+		hp.AddItem(picker.Item{Text: text, FilterText: text})
+	}
+
+	hp.SetCancelFunc(func() {
+		v.RemoveLayer(helpLayerName)
+		v.app.SetFocus(previousFocus)
+	})
+	hp.SetKeyMap(&picker.KeyMap{
+		Cancel: v.cfg.Keybinds.Picker.Cancel,
+		Up:     v.cfg.Keybinds.Picker.Up,
+		Down:   v.cfg.Keybinds.Picker.Down,
+		Top:    v.cfg.Keybinds.Picker.Top,
+		Bottom: v.cfg.Keybinds.Picker.Bottom,
+		Select: v.cfg.Keybinds.Picker.Select,
+	})
+	hp.Update()
+
+	v.AddLayer(
+		ui.Centered(hp, v.cfg.Picker.Width, v.cfg.Picker.Height),
+		layers.WithName(helpLayerName),
+		layers.WithResize(true),
+		layers.WithVisible(true),
+		layers.WithOverlay(),
+	).SendToFront(helpLayerName)
 }
 
 func (v *View) onReadUpdate(event *read.UpdateEvent) {

@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -50,6 +51,11 @@ type messagesList struct {
 	// itemByID caches unselected message TextViews.
 	itemByID map[discord.MessageID]*tview.TextView
 
+	searchMode    bool
+	searchQuery   string
+	searchMatches []int
+	searchIndex   int
+
 	fetchingMembers struct {
 		mu    sync.Mutex
 		value bool
@@ -73,11 +79,12 @@ type messagesListRow struct {
 
 func newMessagesList(cfg *config.Config, chatView *View) *messagesList {
 	ml := &messagesList{
-		List:     tview.NewList(),
-		cfg:      cfg,
-		chatView: chatView,
-		renderer: markdown.NewRenderer(cfg),
-		itemByID: make(map[discord.MessageID]*tview.TextView),
+		List:        tview.NewList(),
+		cfg:         cfg,
+		chatView:    chatView,
+		renderer:    markdown.NewRenderer(cfg),
+		itemByID:    make(map[discord.MessageID]*tview.TextView),
+		searchIndex: -1,
 	}
 
 	ml.Box = ui.ConfigureBox(ml.Box, &cfg.Theme)
@@ -98,6 +105,10 @@ func (ml *messagesList) reset() {
 	ml.messages = nil
 	ml.rows = nil
 	ml.rowsDirty = false
+	ml.searchMode = false
+	ml.searchQuery = ""
+	ml.searchMatches = nil
+	ml.searchIndex = -1
 	clear(ml.itemByID)
 	ml.
 		Clear().
@@ -523,6 +534,60 @@ func (ml *messagesList) selectedMessage() (*discord.Message, error) {
 }
 
 func (ml *messagesList) onInputCapture(event *tcell.EventKey) *tcell.EventKey {
+	if ml.searchMode {
+		switch event.Key() {
+		case tcell.KeyEscape:
+			ml.searchMode = false
+			ml.searchQuery = ""
+			ml.searchMatches = nil
+			ml.searchIndex = -1
+			ml.SetFooter("")
+			return nil
+		case tcell.KeyEnter:
+			ml.searchMode = false
+			if ml.searchQuery == "" {
+				ml.SetFooter("")
+				return nil
+			}
+			ml.computeSearchMatches()
+			if len(ml.searchMatches) == 0 {
+				ml.SetFooter("Pattern not found: " + ml.searchQuery)
+				return nil
+			}
+			cursor := ml.Cursor()
+			ml.searchIndex = -1
+			for i, idx := range ml.searchMatches {
+				if idx >= cursor && cursor != -1 {
+					ml.searchIndex = i
+					break
+				}
+			}
+			if ml.searchIndex == -1 {
+				ml.searchIndex = 0
+			}
+			ml.SetCursor(ml.searchMatches[ml.searchIndex])
+			ml.updateSearchFooter()
+			return nil
+		case tcell.KeyBackspace, tcell.KeyBackspace2:
+			if len(ml.searchQuery) > 0 {
+				ml.searchQuery = ml.searchQuery[:len(ml.searchQuery)-1]
+			}
+			if len(ml.searchQuery) == 0 {
+				ml.searchMode = false
+				ml.SetFooter("")
+				return nil
+			}
+			ml.SetFooter("/" + ml.searchQuery)
+			return nil
+		case tcell.KeyRune:
+			ml.searchQuery += event.Str()
+			ml.SetFooter("/" + ml.searchQuery)
+			return nil
+		default:
+			return nil
+		}
+	}
+
 	switch event.Name() {
 	case ml.cfg.Keybinds.MessagesList.ScrollUp:
 		ml.ScrollUp()
@@ -571,9 +636,89 @@ func (ml *messagesList) onInputCapture(event *tcell.EventKey) *tcell.EventKey {
 	case ml.cfg.Keybinds.MessagesList.DeleteConfirm:
 		ml.confirmDelete()
 		return nil
+	case ml.cfg.Keybinds.MessagesList.Search:
+		ml.searchMode = true
+		ml.searchQuery = ""
+		ml.SetFooter("/")
+		return nil
+	case ml.cfg.Keybinds.MessagesList.SearchNext:
+		ml.searchNext()
+		return nil
+	case ml.cfg.Keybinds.MessagesList.SearchPrev:
+		ml.searchPrev()
+		return nil
 	}
 
 	return event
+}
+
+func (ml *messagesList) computeSearchMatches() {
+	query := strings.ToLower(ml.searchQuery)
+	ml.searchMatches = nil
+	for i, msg := range ml.messages {
+		if strings.Contains(strings.ToLower(msg.Content), query) ||
+			strings.Contains(strings.ToLower(msg.Author.DisplayOrUsername()), query) {
+			ml.searchMatches = append(ml.searchMatches, i)
+		}
+	}
+}
+
+func (ml *messagesList) searchNext() {
+	if ml.searchQuery == "" {
+		return
+	}
+	ml.computeSearchMatches()
+	if len(ml.searchMatches) == 0 {
+		ml.SetFooter("Pattern not found: " + ml.searchQuery)
+		return
+	}
+
+	cursor := ml.Cursor()
+	ml.searchIndex = -1
+	for i, idx := range ml.searchMatches {
+		if idx > cursor || cursor == -1 {
+			ml.searchIndex = i
+			break
+		}
+	}
+	if ml.searchIndex == -1 {
+		ml.searchIndex = 0
+	}
+	ml.SetCursor(ml.searchMatches[ml.searchIndex])
+	ml.updateSearchFooter()
+}
+
+func (ml *messagesList) searchPrev() {
+	if ml.searchQuery == "" {
+		return
+	}
+	ml.computeSearchMatches()
+	if len(ml.searchMatches) == 0 {
+		ml.SetFooter("Pattern not found: " + ml.searchQuery)
+		return
+	}
+
+	cursor := ml.Cursor()
+	ml.searchIndex = -1
+	for i := len(ml.searchMatches) - 1; i >= 0; i-- {
+		if ml.searchMatches[i] < cursor {
+			ml.searchIndex = i
+			break
+		}
+	}
+	if ml.searchIndex == -1 {
+		ml.searchIndex = len(ml.searchMatches) - 1
+	}
+	ml.SetCursor(ml.searchMatches[ml.searchIndex])
+	ml.updateSearchFooter()
+}
+
+func (ml *messagesList) updateSearchFooter() {
+	if len(ml.searchMatches) == 0 {
+		ml.SetFooter("Pattern not found: " + ml.searchQuery)
+		return
+	}
+	ml.SetFooter(fmt.Sprintf("[%d/%d] %s", ml.searchIndex+1, len(ml.searchMatches), ml.searchQuery))
 }
 
 func (ml *messagesList) _select(name string) {

@@ -1,5 +1,10 @@
 package config
 
+import (
+	"reflect"
+	"strings"
+)
+
 type NavigationKeybinds struct {
 	Up     string `toml:"up"`
 	Down   string `toml:"down"`
@@ -54,6 +59,10 @@ type MessagesListKeybinds struct {
 	YankContent string `toml:"yank_content"`
 	YankURL     string `toml:"yank_url"`
 	YankID      string `toml:"yank_id"`
+
+	Search     string `toml:"search"`
+	SearchNext string `toml:"search_next"`
+	SearchPrev string `toml:"search_prev"`
 }
 
 type MessageInputKeybinds struct {
@@ -84,6 +93,61 @@ type Keybinds struct {
 	MessageInput MessageInputKeybinds `toml:"message_input"`
 	MentionsList MentionsListKeybinds `toml:"mentions_list"`
 
+	Help   string `toml:"help"`
 	Logout string `toml:"logout"`
 	Quit   string `toml:"quit"`
+}
+
+// KeybindEntry represents a single keybinding for display in the help menu.
+type KeybindEntry struct {
+	Section string
+	Name    string
+	Key     string
+}
+
+// CollectKeybinds walks the Keybinds struct via reflection and returns all
+// non-empty keybind entries with their section and human-readable name.
+func (kb *Keybinds) CollectKeybinds() []KeybindEntry {
+	var entries []KeybindEntry
+	collectStruct(reflect.ValueOf(*kb), "", &entries)
+	return entries
+}
+
+func collectStruct(v reflect.Value, section string, entries *[]KeybindEntry) {
+	t := v.Type()
+	for i := range t.NumField() {
+		field := t.Field(i)
+		fv := v.Field(i)
+
+		if fv.Kind() == reflect.Struct {
+			sub := section
+			if tag := field.Tag.Get("toml"); tag != "" {
+				sub = tag
+			}
+			collectStruct(fv, sub, entries)
+			continue
+		}
+
+		if fv.Kind() == reflect.String {
+			key := fv.String()
+			if key == "" {
+				continue
+			}
+			name := field.Tag.Get("toml")
+			if name == "" {
+				name = field.Name
+			}
+			name = strings.ReplaceAll(name, "_", " ")
+			sec := section
+			if sec == "" {
+				sec = "global"
+			}
+			sec = strings.ReplaceAll(sec, "_", " ")
+			*entries = append(*entries, KeybindEntry{
+				Section: sec,
+				Name:    name,
+				Key:     key,
+			})
+		}
+	}
 }

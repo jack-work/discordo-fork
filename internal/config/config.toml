@@ -80,6 +80,7 @@ focus_next = "Ctrl+L"
 # Hide/show the guilds tree.
 toggle_guilds_tree = "Ctrl+B"
 quit = "Ctrl+C"
+help = "F1"
 # Log out and remove the authentication token from keyring.
 # Requires re-login upon restart.
 logout = "Ctrl+D"
@@ -133,6 +134,9 @@ open = "Rune[o]"
 yank_content = "Rune[y]"
 yank_url = "Rune[u]"
 yank_id = "Rune[i]"
+search = "Rune[/]"
+search_next = "Rune[n]"
+search_prev = "Rune[N]"
 
 # Only while typing a message
 # Alt+Enter: Insert a new line to the current text.
